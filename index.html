@@ -1,0 +1,165 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi Device Manager</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#101827;color:white;
+ font-family:Arial,sans-serif;padding:20px
+}
+.container{max-width:850px;margin:auto}
+h1{color:#56d6a0}
+.card{
+ background:#1d2a3d;padding:20px;
+ border-radius:14px;margin:15px 0
+}
+input,button,select{
+ width:100%;padding:13px;margin:7px 0;
+ border:0;border-radius:8px;font-size:16px
+}
+input,select{background:#e9eef5;color:#172033}
+button{background:#16a477;color:white;cursor:pointer}
+.secondary{background:#35445b}
+.device{background:#293950;padding:14px;margin:10px 0;border-radius:9px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>📡 WiFi Device Manager</h1>
+<p>Administración de dispositivos autorizados</p>
+
+<section class="card" id="auth">
+<h2>Iniciar sesión</h2>
+<input id="email" type="email" placeholder="Correo electrónico">
+<input id="password" type="password" placeholder="Contraseña">
+<button id="register">Crear cuenta</button>
+<button id="login" class="secondary">Iniciar sesión</button>
+<p id="message"></p>
+</section>
+
+<section id="panel" class="hidden">
+<div class="card">
+<h2>Panel principal</h2>
+<p id="welcome"></p>
+<h3 id="total">0 dispositivos</h3>
+<button id="logout" class="secondary">Cerrar sesión</button>
+</div>
+
+<div class="card">
+<h2>Registrar dispositivo</h2>
+<input id="deviceName" placeholder="Nombre del dispositivo">
+<select id="deviceType">
+<option>Android</option>
+<option>Windows</option>
+<option>Linux</option>
+<option>macOS</option>
+<option>Otro</option>
+</select>
+<button id="addDevice">Registrar</button>
+<p id="deviceMessage"></p>
+</div>
+
+<div class="card">
+<h2>Mis dispositivos</h2>
+<div id="devices"></div>
+</div>
+</section>
+</div>
+
+<script type="module">
+import {initializeApp}
+from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+
+import {
+getAuth,createUserWithEmailAndPassword,
+signInWithEmailAndPassword,signOut,onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+
+import {
+getFirestore,collection,addDoc,query,
+where,getDocs,serverTimestamp
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const firebaseConfig={
+apiKey:"AIzaSyCPRSIzJR3ymMcJRVvhbqcFoEjtdi9NoSM",
+authDomain:"wifi-device-manager-f5d9f.firebaseapp.com",
+projectId:"wifi-device-manager-f5d9f",
+storageBucket:"wifi-device-manager-f5d9f.firebasestorage.app",
+messagingSenderId:"250338334994",
+appId:"1:250338334994:web:1ca292216d0730528dfbcb",
+measurementId:"G-YFQJ11QHHB"
+};
+
+const app=initializeApp(firebaseConfig);
+const auth=getAuth(app);
+const db=getFirestore(app);
+const $=id=>document.getElementById(id);
+
+$("register").onclick=async()=>{
+try{
+await createUserWithEmailAndPassword(auth,$("email").value,$("password").value);
+$("message").textContent="Cuenta creada correctamente";
+}catch(e){$("message").textContent=e.message}
+};
+
+$("login").onclick=async()=>{
+try{
+await signInWithEmailAndPassword(auth,$("email").value,$("password").value);
+}catch(e){$("message").textContent=e.message}
+};
+
+$("logout").onclick=()=>signOut(auth);
+
+onAuthStateChanged(auth,async user=>{
+if(user){
+$("auth").classList.add("hidden");
+$("panel").classList.remove("hidden");
+$("welcome").textContent="Bienvenido: "+user.email;
+await loadDevices();
+}else{
+$("auth").classList.remove("hidden");
+$("panel").classList.add("hidden");
+}
+});
+
+$("addDevice").onclick=async()=>{
+const user=auth.currentUser;
+const name=$("deviceName").value.trim();
+if(!name)return;
+try{
+await addDoc(collection(db,"devices"),{
+uid:user.uid,
+name,
+type:$("deviceType").value,
+status:"Registrado",
+createdAt:serverTimestamp()
+});
+$("deviceName").value="";
+$("deviceMessage").textContent="Dispositivo registrado";
+await loadDevices();
+}catch(e){$("deviceMessage").textContent=e.message}
+};
+
+async function loadDevices(){
+const user=auth.currentUser;
+const q=query(collection(db,"devices"),where("uid","==",user.uid));
+const snapshot=await getDocs(q);
+$("total").textContent=snapshot.size+" dispositivos registrados";
+$("devices").innerHTML="";
+snapshot.forEach(doc=>{
+const d=doc.data();
+const item=document.createElement("div");
+item.className="device";
+item.textContent=d.name+" — "+d.type+" — "+d.status;
+$("devices").appendChild(item);
+});
+if(snapshot.empty)$("devices").textContent="No hay dispositivos registrados";
+}
+</script>
+</body>
+</html>
