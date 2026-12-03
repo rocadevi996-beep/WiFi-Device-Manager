@@ -7,29 +7,24 @@
 <title>WiFi Device Manager</title>
 <style>
 *{box-sizing:border-box}
-body{
- margin:0;background:#101827;color:white;
- font-family:Arial,sans-serif;padding:20px
-}
+body{margin:0;background:#101827;color:white;font-family:Arial;padding:20px}
 .container{max-width:850px;margin:auto}
 h1{color:#56d6a0}
-.card{
- background:#1d2a3d;padding:20px;
- border-radius:14px;margin:15px 0
-}
-input,button,select{
- width:100%;padding:13px;margin:7px 0;
- border:0;border-radius:8px;font-size:16px
-}
+.card{background:#1d2a3d;padding:20px;border-radius:14px;margin:15px 0}
+input,button,select{width:100%;padding:13px;margin:7px 0;border:0;border-radius:8px;font-size:16px}
 input,select{background:#e9eef5;color:#172033}
 button{background:#16a477;color:white;cursor:pointer}
 .secondary{background:#35445b}
 .device{background:#293950;padding:14px;margin:10px 0;border-radius:9px}
 .hidden{display:none}
+.online{color:#56d6a0}
+.offline{color:#ffbb70}
+small{color:#b8c7d9}
 </style>
 </head>
 <body>
 <div class="container">
+
 <h1>📡 WiFi Device Manager</h1>
 <p>Administración de dispositivos autorizados</p>
 
@@ -46,7 +41,8 @@ button{background:#16a477;color:white;cursor:pointer}
 <div class="card">
 <h2>Panel principal</h2>
 <p id="welcome"></p>
-<h3 id="total">0 dispositivos</h3>
+<p>Estado de este navegador: <strong class="online">● Conectado</strong></p>
+<p id="total">0 dispositivos registrados</p>
 <button id="logout" class="secondary">Cerrar sesión</button>
 </div>
 
@@ -60,13 +56,19 @@ button{background:#16a477;color:white;cursor:pointer}
 <option>macOS</option>
 <option>Otro</option>
 </select>
-<button id="addDevice">Registrar</button>
+<button id="addDevice">Registrar dispositivo</button>
 <p id="deviceMessage"></p>
 </div>
 
 <div class="card">
 <h2>Mis dispositivos</h2>
-<div id="devices"></div>
+<div id="devices">Cargando...</div>
+</div>
+
+<div class="card">
+<h2>Presencia en tiempo real</h2>
+<div id="presence">Esperando conexión...</div>
+<small>Se muestran las sesiones web activas de tu cuenta.</small>
 </div>
 </section>
 </div>
@@ -85,6 +87,11 @@ getFirestore,collection,addDoc,query,
 where,getDocs,serverTimestamp
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
+import {
+getDatabase,ref,push,set,onValue,onDisconnect,
+serverTimestamp as realtimeTimestamp
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+
 const firebaseConfig={
 apiKey:"AIzaSyCPRSIzJR3ymMcJRVvhbqcFoEjtdi9NoSM",
 authDomain:"wifi-device-manager-f5d9f.firebaseapp.com",
@@ -92,73 +99,142 @@ projectId:"wifi-device-manager-f5d9f",
 storageBucket:"wifi-device-manager-f5d9f.firebasestorage.app",
 messagingSenderId:"250338334994",
 appId:"1:250338334994:web:1ca292216d0730528dfbcb",
-measurementId:"G-YFQJ11QHHB"
+measurementId:"G-YFQJ11QHHB",
+databaseURL:"https://wifi-device-manager-f5d9f-default-rtdb.firebaseio.com"
 };
 
 const app=initializeApp(firebaseConfig);
 const auth=getAuth(app);
 const db=getFirestore(app);
+const realtime=getDatabase(app);
 const $=id=>document.getElementById(id);
+
+let presenceRef=null;
+let stopPresence=null;
+let currentUser=null;
 
 $("register").onclick=async()=>{
 try{
-await createUserWithEmailAndPassword(auth,$("email").value,$("password").value);
+await createUserWithEmailAndPassword(
+auth,$("email").value,$("password").value
+);
 $("message").textContent="Cuenta creada correctamente";
 }catch(e){$("message").textContent=e.message}
 };
 
 $("login").onclick=async()=>{
 try{
-await signInWithEmailAndPassword(auth,$("email").value,$("password").value);
+await signInWithEmailAndPassword(
+auth,$("email").value,$("password").value
+);
 }catch(e){$("message").textContent=e.message}
 };
 
 $("logout").onclick=()=>signOut(auth);
 
 onAuthStateChanged(auth,async user=>{
+if(stopPresence){
+stopPresence();
+stopPresence=null;
+}
+if(presenceRef){
+await set(presenceRef,null).catch(()=>{});
+presenceRef=null;
+}
+
+currentUser=user;
+
 if(user){
 $("auth").classList.add("hidden");
 $("panel").classList.remove("hidden");
 $("welcome").textContent="Bienvenido: "+user.email;
+
 await loadDevices();
+await startPresence(user);
 }else{
 $("auth").classList.remove("hidden");
 $("panel").classList.add("hidden");
 }
 });
 
+async function startPresence(user){
+const sessionsRef=ref(realtime,"presence/"+user.uid);
+presenceRef=push(sessionsRef);
+
+await onDisconnect(presenceRef).remove();
+
+await set(presenceRef,{
+device:"Navegador web",
+status:"online",
+lastSeen:realtimeTimestamp()
+});
+
+stopPresence=onValue(sessionsRef,snapshot=>{
+const data=snapshot.val()||{};
+const count=Object.keys(data).length;
+$("presence").textContent=
+count+" sesión(es) web conectada(s)";
+});
+}
+
 $("addDevice").onclick=async()=>{
 const user=auth.currentUser;
 const name=$("deviceName").value.trim();
-if(!name)return;
+
+if(!name){
+$("deviceMessage").textContent="Escribe un nombre.";
+return;
+}
+
 try{
 await addDoc(collection(db,"devices"),{
 uid:user.uid,
-name,
+name:name,
 type:$("deviceType").value,
 status:"Registrado",
 createdAt:serverTimestamp()
 });
 $("deviceName").value="";
-$("deviceMessage").textContent="Dispositivo registrado";
+$("deviceMessage").textContent="Dispositivo registrado.";
 await loadDevices();
-}catch(e){$("deviceMessage").textContent=e.message}
+}catch(e){
+$("deviceMessage").textContent=e.message;
+}
 };
 
 async function loadDevices(){
 const user=auth.currentUser;
-const q=query(collection(db,"devices"),where("uid","==",user.uid));
+if(!user)return;
+
+const q=query(
+collection(db,"devices"),
+where("uid","==",user.uid)
+);
+
 const snapshot=await getDocs(q);
-$("total").textContent=snapshot.size+" dispositivos registrados";
+$("total").textContent=
+snapshot.size+" dispositivos registrados";
+
 $("devices").innerHTML="";
+
 snapshot.forEach(doc=>{
 const d=doc.data();
 const item=document.createElement("div");
 item.className="device";
-item.textContent=d.name+" — "+d.type+" — "+d.status;
+
+const name=document.createElement("strong");
+name.textContent=d.name;
+
+const info=document.createElement("p");
+info.textContent=d.type+" · "+d.status;
+
+item.append(name,info);
 $("devices").appendChild(item);
 });
-if(snapshot.empty)$("devices").textContent="No hay dispositivos registrados";
+
+if(snapshot.empty){
+$("devices").textContent="No hay dispositivos registrados.";
+}
 }
 </script>
 </body>
